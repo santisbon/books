@@ -12,6 +12,8 @@ By default it targets a Kubernetes cluster with the Ceph RBD storage class and G
 - [Install](#install)
   - [First-time setup](#first-time-setup)
   - [Key config values:](#key-config-values)
+  - [Low-powered nodes](#low-powered-nodes)
+  - [Optional features](#optional-features)
   - [HPA](#hpa)
 - [Publishing the chart](#publishing-the-chart)
   - [OCI registry (recommended)](#oci-registry-recommended)
@@ -31,6 +33,7 @@ By default it targets a Kubernetes cluster with the Ceph RBD storage class and G
   - [Cloudflare Tunnel cleanup](#cloudflare-tunnel-cleanup)
 - [Health monitoring](#health-monitoring)
 - [Rotating secrets](#rotating-secrets)
+  - [Feature encryption keys](#feature-encryption-keys)
 - [Glossary](#glossary)
 
 ## Architecture
@@ -148,10 +151,18 @@ On first access BookOrbit will prompt for your `SETUP_BOOTSTRAP_TOKEN` to create
 
 | Value | Default | Description |
 |---|---|---|
-| `image.tag` | `"2.8.1"` | BookOrbit image tag |
+| `image.tag` | `"2.9.0"` | BookOrbit image tag |
 | `replicaCount` | `1` | App replicas. Only `0` or `1` are meaningful; set `0` to hold the app down across a `helm upgrade` |
 | `config.appUrl` | `""` | Required: full URL BookOrbit is served from |
+| `config.clientUrl` | `""` | CORS origin when the frontend is served from a different domain; empty falls back to `appUrl` |
+| `config.timezone` | `"UTC"` | IANA timezone. Reading streaks, daily statistics, and calendar dates are bucketed by this |
 | `config.nodeMaxOldSpaceSize` | `2048` | Node.js heap limit in MB; keep below the container memory limit. Override to `512` on memory-constrained nodes, see [Low-powered nodes](#low-powered-nodes) |
+| `config.libraryBrowseRoot` | `""` | Top of the folder picker when creating a library; empty resolves to `/`. Set `/books` to show only the library volume |
+| `config.bookDockPath` | `""` | Staging folder for manual imports and fulfilled requests; empty resolves to `/data/book-dock`, see [Optional features](#optional-features) |
+| `config.disableLocalAuth` | `false` | Require OIDC and disable password sign-in, see [Optional features](#optional-features) |
+| `config.oidcAllowLocalIssuers` | `false` | Allow OIDC issuer URLs that resolve to private addresses |
+| `config.cspAllowCloudflareInsights` | `false` | Allow the Cloudflare Web Analytics beacon in the CSP |
+| `config.fixPermissions` | `true` | Let the entrypoint chown the data volume to `puid`/`pgid` on start |
 | `process.puid` | `1000` | UID the BookOrbit process runs as |
 | `process.pgid` | `1000` | GID the BookOrbit process runs as (also sets `fsGroup`) |
 | `resources.limits.memory` | `3Gi` | Container memory limit; prevents a node-wide OOM. Override to `768Mi` on memory-constrained nodes, see [Low-powered nodes](#low-powered-nodes) |
@@ -163,6 +174,9 @@ On first access BookOrbit will prompt for your `SETUP_BOOTSTRAP_TOKEN` to create
 | `credentials.postgresPassword` | `""` | Required: PostgreSQL password |
 | `credentials.jwtSecret` | `""` | Required: JWT signing secret |
 | `credentials.setupBootstrapToken` | `""` | Required: one-time setup token |
+| `credentials.bookRequestEncryptionKey` | `""` | 64 hex characters. Required before a download client or indexer will save, see [Optional features](#optional-features) |
+| `credentials.emailEncryptionKey` | `""` | Encrypts stored SMTP credentials |
+| `credentials.migrationEncryptionKey` | `""` | Encrypts stored migration source credentials |
 | `credentials.existingSecret` | `""` | Use a pre-existing Secret instead |
 | `postgres.enabled` | `true` | Deploy bundled PostgreSQL |
 | `postgres.image.tag` | `pg18` | pgvector image tag. Changing the major version requires a dump and restore, see [Upgrading](#postgresql-major-version-upgrade) |
@@ -171,6 +185,14 @@ On first access BookOrbit will prompt for your `SETUP_BOOTSTRAP_TOKEN` to create
 | `persistence.books.size` | `10Gi` | Books PVC size |
 | `persistence.data.storageClass` | `ceph-rbd` | StorageClass for the data PVC |
 | `persistence.data.size` | `1Gi` | Data PVC size |
+| `persistence.downloads.enabled` | `false` | Mount a download directory shared with a download client, see [Optional features](#optional-features) |
+| `persistence.downloads.mountPath` | `/downloads` | Where the downloads volume is mounted in the pod |
+| `persistence.downloads.storageClass` | `cephfs` | StorageClass for the downloads PVC; must support `ReadWriteMany` |
+| `persistence.downloads.accessMode` | `ReadWriteMany` | Access mode for the downloads PVC |
+| `persistence.downloads.size` | `20Gi` | Downloads PVC size |
+| `persistence.downloads.existingClaim` | `""` | Reuse a claim instead of provisioning one; pair with `subPath` to share the books claim |
+| `persistence.migrationImport.enabled` | `false` | Mount a read-only volume of migration backups and set `MIGRATION_IMPORT_ROOT` |
+| `persistence.migrationImport.mountPath` | `/imports` | Where the migration backups are mounted, and the value of `MIGRATION_IMPORT_ROOT` |
 | `postgres.persistence.storageClass` | `ceph-rbd` | StorageClass for the PostgreSQL PVC |
 | `postgres.persistence.size` | `5Gi` | PostgreSQL PVC size |
 | `cloudflare.enabled` | `false` | Deploy the cloudflared Deployment for internet access |
@@ -197,6 +219,43 @@ resources:
 Two things make the smaller node different. Large PDF and metadata saves push Node.js's RSS up, and the ffmpeg/ffprobe child processes that metadata embedding spawns share the same cgroup. At the same time, if the node also runs Ceph mon/mgr/osd daemons outside Kubernetes, that memory is not reserved for in kubelet's allocatable accounting, so real free memory is well below what the node reports as available.
 
 The goal of the tighter pairing is to make this container's own cgroup limit the thing that trips on a memory spike, producing a clean `OOMKilled` and pod restart, rather than a node-wide OOM that can take out the Ceph OSD sharing the box. `1024`/`1536Mi` was tried and is not enough: the process reached only ~622 MB RSS before the global OOM hit first.
+
+### Optional features
+
+Everything in this section is off by default. None of it is needed to run a library, and each part is independent of the others.
+
+#### Book requests
+
+BookOrbit can fulfill book requests automatically: a request is approved, a **source** (a Torznab endpoint such as Prowlarr or Jackett, or an indexer plugin) is searched for a release, and a **download client** (qBittorrent, Transmission, or Deluge) fetches it. Both are third-party software you run yourself. This chart does not deploy them, and neither does upstream's `docker-compose.yml`, which ships only the app and the database. That is not a limitation of the chart: the feature works here once they exist, and you point BookOrbit at them in the UI rather than in values. Upstream's [`docs/BOOK_REQUESTS.md`](https://github.com/bookorbit/bookorbit/blob/main/docs/BOOK_REQUESTS.md) covers the setup.
+
+Two chart values exist for it. Both are unused until you run a download client:
+
+- `credentials.bookRequestEncryptionKey`, 64 hex characters from `openssl rand -hex 32`. Without it the settings form refuses to save a tracker API key or a client password, because BookOrbit rejects the credential rather than storing it in the clear. The chart fails the render if the value is set but malformed.
+- `persistence.downloads.enabled`, which mounts a `ReadWriteMany` PVC on `cephfs` at `/downloads` for the directory BookOrbit and the client share. `ceph-rbd` cannot back it, being `ReadWriteOnce` and bound to one node. Filing a book hardlinks it into the library, and hardlinks cannot cross filesystems, so put books and downloads on one claim with `persistence.downloads.subPath` to keep torrents seeding without storing every book twice.
+
+#### Book Dock
+
+The Book Dock is the staging folder for manual uploads and for fulfilled requests. It defaults to `/data/book-dock`, which is already on the data PVC, so it needs no configuration. `config.bookDockPath` only matters if you want it somewhere else, such as on the downloads volume. Whatever path you set must be backed by a mount, otherwise the dock writes to the pod's ephemeral filesystem and its contents disappear on restart. If you move it, size `persistence.data` accordingly: the 1Gi default assumes the dock stays roughly empty.
+
+#### SSO-only sign-in
+
+`config.disableLocalAuth: true` turns off username and password sign-in and requires OIDC. BookOrbit refuses to apply it until at least one enabled administrator has linked an OIDC provider, so it cannot lock everyone out on its own. Note where the recovery lever lives: if the identity provider goes down, you get back in by setting the value to `false` and re-running `helm upgrade`, which is a slower path than editing a config file on a Docker host. Set `config.oidcAllowLocalIssuers: true` if the provider is on the LAN, since private issuer addresses are otherwise refused.
+
+#### Migrating from Audiobookshelf or Calibre-Web Automated
+
+A live-connection migration needs nothing from the chart. To migrate from a backup file instead, mount it read-only:
+
+```yaml
+persistence:
+  migrationImport:
+    enabled: true
+```
+
+That mounts a volume at `/imports` and sets `MIGRATION_IMPORT_ROOT` to the same path, which is what authorizes BookOrbit to read backups from there. Set `credentials.migrationEncryptionKey` (also `openssl rand -hex 32`) if the migration stores source credentials. This is normally a one-off: disable it again once the migration is done.
+
+#### Email
+
+Set `credentials.emailEncryptionKey` before saving SMTP provider credentials, so they are encrypted at rest. Same generation command, and the same warning about rotating a key already in use.
 
 ### HPA
 
@@ -714,6 +773,22 @@ Then force the app pod to retry immediately instead of waiting out its CrashLoop
 kubectl delete pod -n bookorbit -l app.kubernetes.io/name=bookorbit
 ```
 
+### Feature encryption keys
+
+`credentials.bookRequestEncryptionKey`, `credentials.emailEncryptionKey`, and `credentials.migrationEncryptionKey` do not behave like the credentials above. They encrypt stored credentials at rest, so rotating one does not re-encrypt anything: everything saved under the old key becomes unreadable. BookOrbit reports the affected source, client, or SMTP profile as unusable rather than dropping it, so recovery means re-entering each credential by hand. Treat these as set-once values.
+
+`scripts/gen-secrets.sh` generates all three for a new install. It refuses to overwrite an existing `my-secrets.yaml`, so an install that predates them has the keys unset, which is harmless until you use the feature that needs one. To add them to an existing file without disturbing what is already there:
+
+```bash
+cat >> my-secrets.yaml <<EOF
+  bookRequestEncryptionKey: "$(openssl rand -hex 32)"
+  emailEncryptionKey: "$(openssl rand -hex 32)"
+  migrationEncryptionKey: "$(openssl rand -hex 32)"
+EOF
+```
+
+Then re-run the `helm upgrade` with `-f my-secrets.yaml`. Adding a key that was never set is safe; nothing has been encrypted under it yet.
+
 ## Glossary
 
 - **Bot Fight Mode** — A Cloudflare security feature that blocks automated traffic; can interfere with external uptime monitors like Uptime Kuma.
@@ -742,7 +817,7 @@ kubectl delete pod -n bookorbit -l app.kubernetes.io/name=bookorbit
 - **OOM** — Out Of Memory. When a container exceeds its memory limit, Kubernetes kills it.
 - **PAT** — Personal Access Token, used to authenticate to GHCR as an alternative to the `gh` CLI.
 - **`pg_dump`** — PostgreSQL's built-in logical backup utility, used by the backup script.
-- **PVC** — PersistentVolumeClaim, a Kubernetes request for storage bound to a StorageClass. This chart provisions three.
+- **PVC** — PersistentVolumeClaim, a Kubernetes request for storage bound to a StorageClass. This chart provisions three by default, plus two more if the optional downloads and migration import volumes are enabled.
 - **RGW** — RADOS Gateway, Ceph's S3-compatible object storage interface, used as the backup destination.
 - **RSS** — Resident Set Size, the portion of a process's memory actually held in physical RAM. It is what the container's memory limit is enforced against and what the OOM killer counts, and it is larger than the V8 heap capped by `config.nodeMaxOldSpaceSize`, since it also covers the Node binary, native buffers, and any child processes in the same cgroup.
 - **S3** — Amazon's Simple Storage Service API, and by extension any S3-compatible object store (like Ceph RGW).

@@ -1,3 +1,4 @@
+{{- include "bookorbit.validateKeys" . -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -80,6 +81,53 @@ spec:
               value: {{ .Values.config.logLevel | quote }}
             - name: NODE_MAX_OLD_SPACE_SIZE
               value: {{ .Values.config.nodeMaxOldSpaceSize | quote }}
+            - name: TZ
+              value: {{ .Values.config.timezone | quote }}
+            {{- if .Values.config.clientUrl }}
+            - name: CLIENT_URL
+              value: {{ .Values.config.clientUrl | quote }}
+            {{- end }}
+            {{- if .Values.config.libraryBrowseRoot }}
+            - name: LIBRARY_BROWSE_ROOT
+              value: {{ .Values.config.libraryBrowseRoot | quote }}
+            {{- end }}
+            {{- if .Values.config.bookDockPath }}
+            - name: BOOK_DOCK_PATH
+              value: {{ .Values.config.bookDockPath | quote }}
+            {{- end }}
+            {{- if .Values.persistence.migrationImport.enabled }}
+            - name: MIGRATION_IMPORT_ROOT
+              value: {{ .Values.persistence.migrationImport.mountPath | quote }}
+            {{- end }}
+            - name: DISABLE_LOCAL_AUTH
+              value: {{ .Values.config.disableLocalAuth | quote }}
+            - name: OIDC_ALLOW_LOCAL_ISSUERS
+              value: {{ .Values.config.oidcAllowLocalIssuers | quote }}
+            - name: CSP_ALLOW_CLOUDFLARE_INSIGHTS
+              value: {{ .Values.config.cspAllowCloudflareInsights | quote }}
+            - name: BOOKORBIT_FIX_PERMISSIONS
+              value: {{ .Values.config.fixPermissions | quote }}
+            # Read as optional so an existingSecret predating these keys, or one
+            # that simply omits a feature, still starts. An unset key is the
+            # upstream default and disables only the feature that needs it.
+            - name: BOOK_REQUEST_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "bookorbit.secretName" . }}
+                  key: book-request-encryption-key
+                  optional: true
+            - name: EMAIL_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "bookorbit.secretName" . }}
+                  key: email-encryption-key
+                  optional: true
+            - name: MIGRATION_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "bookorbit.secretName" . }}
+                  key: migration-encryption-key
+                  optional: true
           livenessProbe:
             {{- toYaml .Values.livenessProbe | nindent 12 }}
           readinessProbe:
@@ -93,6 +141,21 @@ spec:
               mountPath: /books
             - name: data
               mountPath: /data
+            {{- if .Values.persistence.downloads.enabled }}
+            - name: downloads
+              mountPath: {{ .Values.persistence.downloads.mountPath }}
+              {{- with .Values.persistence.downloads.subPath }}
+              subPath: {{ . }}
+              {{- end }}
+            {{- end }}
+            {{- if .Values.persistence.migrationImport.enabled }}
+            - name: migration-import
+              mountPath: {{ .Values.persistence.migrationImport.mountPath }}
+              readOnly: true
+              {{- with .Values.persistence.migrationImport.subPath }}
+              subPath: {{ . }}
+              {{- end }}
+            {{- end }}
       volumes:
         - name: books
           persistentVolumeClaim:
@@ -100,6 +163,17 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: {{ include "bookorbit.pvcData" . }}
+        {{- if .Values.persistence.downloads.enabled }}
+        - name: downloads
+          persistentVolumeClaim:
+            claimName: {{ include "bookorbit.pvcDownloads" . }}
+        {{- end }}
+        {{- if .Values.persistence.migrationImport.enabled }}
+        - name: migration-import
+          persistentVolumeClaim:
+            claimName: {{ include "bookorbit.pvcMigrationImport" . }}
+            readOnly: true
+        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

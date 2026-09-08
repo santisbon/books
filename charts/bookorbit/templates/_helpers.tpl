@@ -104,3 +104,31 @@ PVC name helpers.
 {{- printf "%s-postgres" (include "bookorbit.fullname" .) }}
 {{- end }}
 {{- end }}
+
+{{- define "bookorbit.pvcDownloads" -}}
+{{- if .Values.persistence.downloads.existingClaim }}
+{{- .Values.persistence.downloads.existingClaim }}
+{{- else }}
+{{- printf "%s-downloads" (include "bookorbit.fullname" .) }}
+{{- end }}
+{{- end }}
+
+{{- define "bookorbit.pvcMigrationImport" -}}
+{{- if .Values.persistence.migrationImport.existingClaim }}
+{{- .Values.persistence.migrationImport.existingClaim }}
+{{- else }}
+{{- printf "%s-migration-import" (include "bookorbit.fullname" .) }}
+{{- end }}
+{{- end }}
+
+{{/*
+Validate the optional feature keys. A book request credential is refused rather
+than stored when BOOK_REQUEST_ENCRYPTION_KEY is malformed, and the failure
+surfaces only as a settings form that will not save, so catch it at render time.
+*/}}
+{{- define "bookorbit.validateKeys" -}}
+{{- $key := .Values.credentials.bookRequestEncryptionKey -}}
+{{- if and $key (not (regexMatch "^[0-9a-fA-F]{64}$" $key)) -}}
+{{- fail "credentials.bookRequestEncryptionKey must be exactly 64 hex characters. Generate one with: openssl rand -hex 32" -}}
+{{- end -}}
+{{- end }}

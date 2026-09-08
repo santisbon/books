@@ -9,7 +9,7 @@ replicaCount: 1
 image:
   repository: ghcr.io/bookorbit/bookorbit
   pullPolicy: IfNotPresent
-  tag: "2.8.1"
+  tag: "2.9.0"
 
 imagePullSecrets: []
 
@@ -50,6 +50,15 @@ httpRoute:
 config:
   # Required: full URL where BookOrbit will be accessed (e.g. http://books.example.local)
   appUrl: ""
+  # CORS origin for the frontend when it is served from a different domain than
+  # appUrl. Leave empty to let BookOrbit fall back to appUrl, which is what a
+  # single-hostname install wants.
+  clientUrl: ""
+  # IANA timezone for the container. Reading streaks, daily statistics, and the
+  # calendar dates shown against a book are bucketed by this, so a wrong value
+  # silently shifts reading activity into the wrong day. Upstream defaults to
+  # UTC.
+  timezone: "UTC"
   logLevel: info
   # Node.js heap limit in MB. Keep it below the container memory limit below,
   # leaving room for the ffmpeg/ffprobe child processes metadata embedding
@@ -65,6 +74,36 @@ config:
   # reserved for in kubelet's accounting, so real headroom is much less than
   # the limit implies.)
   nodeMaxOldSpaceSize: 2048
+  # Top of the folder picker shown when creating a library. Empty resolves to
+  # "/" upstream, which exposes the whole container root in the picker. Set to
+  # /books to show only the library volume.
+  libraryBrowseRoot: ""
+  # Staging folder for manual imports and for fulfilled book requests. Empty
+  # resolves to <data volume>/book-dock, which already lives on the data PVC,
+  # so this only needs setting to move the dock onto another volume, e.g. the
+  # downloads share below. Whatever path you set must be backed by a volume
+  # mount, otherwise the dock writes to the pod's ephemeral filesystem and its
+  # contents are lost on restart.
+  bookDockPath: ""
+  # Disable username/password sign-in and require OIDC. Upstream refuses to
+  # apply this until at least one enabled administrator has linked an OIDC
+  # provider, so it cannot lock everyone out on its own.
+  #
+  # Recovery is a helm upgrade, not a quick edit: if the identity provider goes
+  # down, set this back to false and re-run the upgrade to restore password
+  # login.
+  disableLocalAuth: false
+  # Allow OIDC issuer/discovery URLs that resolve to private or local
+  # addresses. Needed only for an identity provider on the LAN.
+  oidcAllowLocalIssuers: false
+  # Allow the Cloudflare Web Analytics beacon in the Content-Security-Policy.
+  # Leaving this false keeps the strict policy (script-src 'self').
+  cspAllowCloudflareInsights: false
+  # The container entrypoint chowns the data volume to puid/pgid before start.
+  # Set false only if the platform manages that ownership externally. The
+  # entrypoint applies it to the data volume only and skips other paths, so the
+  # books and downloads volumes are unaffected either way.
+  fixPermissions: true
 
 # Credentials. Set at install time with --set or -f my-values.yaml.
 # Do not commit values containing these to source control.
@@ -72,8 +111,28 @@ credentials:
   postgresPassword: ""
   jwtSecret: ""
   setupBootstrapToken: ""
+  # Optional feature keys. Each is left unset when empty, which is the upstream
+  # default and disables only the feature that needs it. Generate any of them
+  # with: openssl rand -hex 32
+  #
+  # Do not rotate a key that is already in use. These encrypt credentials at
+  # rest, and changing one leaves everything stored under the old key
+  # unreadable. BookOrbit reports the affected item as unusable rather than
+  # dropping it, so the fix is to re-enter the credential.
+  #
+  # Required before a download client or indexer will save, because a book
+  # request credential is refused rather than stored in the clear when this is
+  # unset. Must be exactly 64 hex characters.
+  bookRequestEncryptionKey: ""
+  # Recommended if you store SMTP provider credentials.
+  emailEncryptionKey: ""
+  # Recommended if you store migration source credentials.
+  migrationEncryptionKey: ""
   # Name of a pre-existing Secret to use instead of creating one.
   # Must contain keys: postgres-password, jwt-secret, setup-bootstrap-token
+  # May also contain: book-request-encryption-key, email-encryption-key,
+  # migration-encryption-key. Those three are read as optional, so a Secret
+  # created before they existed keeps working.
   existingSecret: ""
 
 # Bundled PostgreSQL. Uses pgvector/pgvector to satisfy the vector extension
@@ -107,6 +166,31 @@ persistence:
     storageClass: "ceph-rbd"
     size: 1Gi
     existingClaim: ""
+  # Download directory shared with an external download client for automated
+  # book request fulfillment. Unused unless you run one. The client is its own
+  # pod, hence ReadWriteMany and the cephfs default; ceph-rbd cannot back it.
+  # Set subPath to share the books claim, otherwise filed books are copied
+  # rather than hardlinked. See the README.
+  downloads:
+    enabled: false
+    mountPath: /downloads
+    storageClass: "cephfs"
+    accessMode: ReadWriteMany
+    size: 20Gi
+    existingClaim: ""
+    subPath: ""
+  # Read-only mount of Audiobookshelf or Calibre-Web Automated backup files to
+  # migrate from. Enabling it sets MIGRATION_IMPORT_ROOT to mountPath, which is
+  # what authorizes BookOrbit to read backups there. A one-off; a
+  # live-connection migration does not use it.
+  migrationImport:
+    enabled: false
+    mountPath: /imports
+    storageClass: "cephfs"
+    accessMode: ReadWriteMany
+    size: 5Gi
+    existingClaim: ""
+    subPath: ""
 
 cloudflare:
   enabled: false

@@ -1,0 +1,15 @@
+{{- if and .Values.persistence.migrationImport.enabled (not .Values.persistence.migrationImport.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "bookorbit.fullname" . }}-migration-import
+  labels:
+    {{- include "bookorbit.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    - {{ .Values.persistence.migrationImport.accessMode }}
+  storageClassName: {{ .Values.persistence.migrationImport.storageClass | quote }}
+  resources:
+    requests:
+      storage: {{ .Values.persistence.migrationImport.size }}
+{{- end }}

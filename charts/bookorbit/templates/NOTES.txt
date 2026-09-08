@@ -36,8 +36,20 @@ Then open http://localhost:3000
 Storage:
   Books : {{ include "bookorbit.pvcBooks" . }} ({{ .Values.persistence.books.size }}, StorageClass: {{ .Values.persistence.books.storageClass }})
   Data  : {{ include "bookorbit.pvcData" . }} ({{ .Values.persistence.data.size }}, StorageClass: {{ .Values.persistence.data.storageClass }})
+{{- if .Values.persistence.downloads.enabled }}
+  Downloads: {{ include "bookorbit.pvcDownloads" . }} at {{ .Values.persistence.downloads.mountPath }} ({{ .Values.persistence.downloads.size }}, StorageClass: {{ .Values.persistence.downloads.storageClass }})
+{{- end }}
+{{- if .Values.persistence.migrationImport.enabled }}
+  Migration imports: {{ include "bookorbit.pvcMigrationImport" . }} at {{ .Values.persistence.migrationImport.mountPath }}, read-only
+{{- end }}
 {{- if .Values.postgres.enabled }}
   Postgres: {{ include "bookorbit.pvcPostgres" . }} ({{ .Values.postgres.persistence.size }}, StorageClass: {{ .Values.postgres.persistence.storageClass }})
 {{- end }}
 
 On first access, complete setup using your SETUP_BOOTSTRAP_TOKEN.
+{{- if and .Values.persistence.downloads.enabled (not .Values.credentials.bookRequestEncryptionKey) (not .Values.credentials.existingSecret) }}
+
+Note: the downloads volume is mounted but credentials.bookRequestEncryptionKey is
+unset, so download clients and indexers will refuse to save their credentials.
+Generate one with: openssl rand -hex 32
+{{- end }}
