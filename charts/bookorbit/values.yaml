@@ -9,7 +9,7 @@ replicaCount: 1
 image:
   repository: ghcr.io/bookorbit/bookorbit
   pullPolicy: IfNotPresent
-  tag: "2.9.0"
+  tag: "2.10.0"
 
 imagePullSecrets: []
 
@@ -96,6 +96,15 @@ config:
   # Allow OIDC issuer/discovery URLs that resolve to private or local
   # addresses. Needed only for an identity provider on the LAN.
   oidcAllowLocalIssuers: false
+  # Trust additional PEM-encoded certificate authorities for outbound TLS,
+  # e.g. an OIDC provider or download client behind a private CA. Name a
+  # ConfigMap in the release namespace holding the bundle; the chart mounts it
+  # read-only and points NODE_EXTRA_CA_CERTS at the file. CA certificates are
+  # public, so a ConfigMap rather than a Secret. Empty disables it. Node reads
+  # the bundle once at start, so rotating it means restarting the pod.
+  extraCaCerts:
+    configMap: ""
+    key: ca-bundle.pem
   # Allow the Cloudflare Web Analytics beacon in the Content-Security-Policy.
   # Leaving this false keeps the strict policy (script-src 'self').
   cspAllowCloudflareInsights: false

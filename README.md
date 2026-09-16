@@ -151,7 +151,7 @@ On first access BookOrbit will prompt for your `SETUP_BOOTSTRAP_TOKEN` to create
 
 | Value | Default | Description |
 |---|---|---|
-| `image.tag` | `"2.9.0"` | BookOrbit image tag |
+| `image.tag` | `"2.10.0"` | BookOrbit image tag |
 | `replicaCount` | `1` | App replicas. Only `0` or `1` are meaningful; set `0` to hold the app down across a `helm upgrade` |
 | `config.appUrl` | `""` | Required: full URL BookOrbit is served from |
 | `config.clientUrl` | `""` | CORS origin when the frontend is served from a different domain; empty falls back to `appUrl` |
@@ -161,6 +161,8 @@ On first access BookOrbit will prompt for your `SETUP_BOOTSTRAP_TOKEN` to create
 | `config.bookDockPath` | `""` | Staging folder for manual imports and fulfilled requests; empty resolves to `/data/book-dock`, see [Optional features](#optional-features) |
 | `config.disableLocalAuth` | `false` | Require OIDC and disable password sign-in, see [Optional features](#optional-features) |
 | `config.oidcAllowLocalIssuers` | `false` | Allow OIDC issuer URLs that resolve to private addresses |
+| `config.extraCaCerts.configMap` | `""` | ConfigMap holding a PEM CA bundle to trust for outbound TLS, see [Optional features](#optional-features) |
+| `config.extraCaCerts.key` | `ca-bundle.pem` | Key in that ConfigMap; becomes the file name `NODE_EXTRA_CA_CERTS` points at |
 | `config.cspAllowCloudflareInsights` | `false` | Allow the Cloudflare Web Analytics beacon in the CSP |
 | `config.fixPermissions` | `true` | Let the entrypoint chown the data volume to `puid`/`pgid` on start |
 | `process.puid` | `1000` | UID the BookOrbit process runs as |
@@ -226,7 +228,7 @@ Everything in this section is off by default. None of it is needed to run a libr
 
 #### Book requests
 
-BookOrbit can fulfill book requests automatically: a request is approved, a **source** (a Torznab endpoint such as Prowlarr or Jackett, or an indexer plugin) is searched for a release, and a **download client** (qBittorrent, Transmission, or Deluge) fetches it. Both are third-party software you run yourself. This chart does not deploy them, and neither does upstream's `docker-compose.yml`, which ships only the app and the database. That is not a limitation of the chart: the feature works here once they exist, and you point BookOrbit at them in the UI rather than in values. Upstream's [`docs/BOOK_REQUESTS.md`](https://github.com/bookorbit/bookorbit/blob/main/docs/BOOK_REQUESTS.md) covers the setup.
+BookOrbit can fulfill book requests automatically: a request is approved, a **source** (a Torznab endpoint such as Prowlarr or Jackett for torrents, a Newznab endpoint for Usenet, or an indexer plugin) is searched for a release, and a **download client** (qBittorrent, Transmission, or Deluge for torrents; NZBGet for NZBs) fetches it. Both are third-party software you run yourself. This chart does not deploy them, and neither does upstream's `docker-compose.yml`, which ships only the app and the database. That is not a limitation of the chart: the feature works here once they exist, and you point BookOrbit at them in the UI rather than in values. Upstream's [`docs/BOOK_REQUESTS.md`](https://github.com/bookorbit/bookorbit/blob/main/docs/BOOK_REQUESTS.md) covers the setup.
 
 Two chart values exist for it. Both are unused until you run a download client:
 
@@ -240,6 +242,22 @@ The Book Dock is the staging folder for manual uploads and for fulfilled request
 #### SSO-only sign-in
 
 `config.disableLocalAuth: true` turns off username and password sign-in and requires OIDC. BookOrbit refuses to apply it until at least one enabled administrator has linked an OIDC provider, so it cannot lock everyone out on its own. Note where the recovery lever lives: if the identity provider goes down, you get back in by setting the value to `false` and re-running `helm upgrade`, which is a slower path than editing a config file on a Docker host. Set `config.oidcAllowLocalIssuers: true` if the provider is on the LAN, since private issuer addresses are otherwise refused.
+
+#### Private certificate authorities
+
+If BookOrbit has to make outbound TLS connections to something signed by a CA it does not know, such as an OIDC provider or a download client on the LAN with a certificate from your own CA, it fails with an untrusted-certificate error. Put the PEM bundle in a ConfigMap and name it:
+
+```bash
+kubectl create configmap -n bookorbit private-ca --from-file=ca-bundle.pem=/path/to/private-ca-bundle.pem
+```
+
+```yaml
+config:
+  extraCaCerts:
+    configMap: private-ca
+```
+
+The chart mounts the ConfigMap read-only at `/etc/bookorbit/ca` and sets `NODE_EXTRA_CA_CERTS` to the file, which is the mechanism upstream documents for this. CA certificates are public, so a ConfigMap rather than a Secret. Node reads the bundle once when the process starts, so after changing the ConfigMap restart the pod for it to take effect. This trusts the CA in addition to the system bundle, not instead of it.
 
 #### Migrating from Audiobookshelf or Calibre-Web Automated
 

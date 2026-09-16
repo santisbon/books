@@ -103,6 +103,10 @@ spec:
               value: {{ .Values.config.disableLocalAuth | quote }}
             - name: OIDC_ALLOW_LOCAL_ISSUERS
               value: {{ .Values.config.oidcAllowLocalIssuers | quote }}
+            {{- if .Values.config.extraCaCerts.configMap }}
+            - name: NODE_EXTRA_CA_CERTS
+              value: {{ printf "/etc/bookorbit/ca/%s" (required "config.extraCaCerts.key is required when config.extraCaCerts.configMap is set" .Values.config.extraCaCerts.key) | quote }}
+            {{- end }}
             - name: CSP_ALLOW_CLOUDFLARE_INSIGHTS
               value: {{ .Values.config.cspAllowCloudflareInsights | quote }}
             - name: BOOKORBIT_FIX_PERMISSIONS
@@ -156,6 +160,11 @@ spec:
               subPath: {{ . }}
               {{- end }}
             {{- end }}
+            {{- if .Values.config.extraCaCerts.configMap }}
+            - name: extra-ca-certs
+              mountPath: /etc/bookorbit/ca
+              readOnly: true
+            {{- end }}
       volumes:
         - name: books
           persistentVolumeClaim:
@@ -173,6 +182,16 @@ spec:
           persistentVolumeClaim:
             claimName: {{ include "bookorbit.pvcMigrationImport" . }}
             readOnly: true
+        {{- end }}
+        {{- if .Values.config.extraCaCerts.configMap }}
+        # items: makes a missing key fail the pod with a clear mount error
+        # instead of Node silently starting without the bundle.
+        - name: extra-ca-certs
+          configMap:
+            name: {{ .Values.config.extraCaCerts.configMap }}
+            items:
+              - key: {{ .Values.config.extraCaCerts.key }}
+                path: {{ .Values.config.extraCaCerts.key }}
         {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
