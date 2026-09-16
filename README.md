@@ -12,6 +12,7 @@ By default it targets a Kubernetes cluster with the Ceph RBD storage class and G
 - [Install](#install)
   - [First-time setup](#first-time-setup)
   - [Key config values:](#key-config-values)
+  - [Upstream variables not exposed](#upstream-variables-not-exposed)
   - [Low-powered nodes](#low-powered-nodes)
   - [Optional features](#optional-features)
   - [HPA](#hpa)
@@ -203,6 +204,45 @@ On first access BookOrbit will prompt for your `SETUP_BOOTSTRAP_TOKEN` to create
 | `cloudflare.credentialsSecret` | `"cloudflared-credentials"` | Secret containing `credentials.json` for the tunnel |
 | `cloudflare.image.tag` | `"2026.6.1"` | cloudflared image tag |
 
+### Upstream variables not exposed
+
+Upstream documents its environment variables in `.env.example`, `server/.env.example`, and `docker-compose.yml`, and validates them in `server/src/config/env.validation.ts`. Every variable in that set that the chart does not surface as a value is listed here with the reason, checked against v2.10.0. When a release adds a variable it should end up either in `values.yaml` or in one of these tables, not in neither.
+
+**Compose plumbing, not application variables.** These exist to wire up Docker Compose and have a Kubernetes-native equivalent in the chart.
+
+| Variable | Chart equivalent |
+|---|---|
+| `APP_IMAGE` | `image.repository` and `image.tag` |
+| `APP_PORT` | Publishes a host port; the Service and HTTPRoute do this |
+| `BOOKS_HOST_PATH` | Bind mount; the `persistence.books` PVC |
+| `PGDATA` | Set on the bundled Postgres in `deployment-postgres.yaml` |
+
+**Baked into the image.** Set with `ENV` in upstream's Dockerfile. The image is built around these values, so the chart leaves them alone.
+
+| Variable | Image value | Why not exposed |
+|---|---|---|
+| `NODE_ENV` | `production` | Any other value turns on development behavior |
+| `PORT` | `3000` | The chart's `containerPort`, Service, and probes are wired to 3000. Changing it means changing all of them together for nothing, since port mapping in Kubernetes happens at the Service |
+| `KOREADER_PLUGIN_PATH` | `/app/koreader-plugin/bookorbit.koplugin` | Points at files inside the image |
+| `KOBO_CLOUDSCRAPER_PYTHON` | `/opt/bookorbit-python/bin/python` | Same |
+| `APP_VERSION` | Build argument | What the app reports as its version; overriding it would misreport |
+
+**Left at upstream defaults.** Optional tuning the chart does not surface. Each is a choice: the default is right for this deployment and a value nobody sets is a value that can be set wrong. If one becomes necessary, add it as a `config.*` value the way the existing ones are done. Defaults are taken from `server/src/config/config.ts`, which in two OIDC cases differs from the comments in upstream's `.env.example`.
+
+| Variable | Upstream default | Why the default holds here |
+|---|---|---|
+| `HOST` | `0.0.0.0` | The Service and the probes reach the container on its pod IP. Binding to loopback makes the pod unreachable and fails readiness, and no other value gains anything |
+| `TRUST_PROXY` | `loopback,linklocal,uniquelocal` | Decides which upstream proxies' `X-Forwarded-*` headers are believed. `uniquelocal` is `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, and `fc00::/7` (from `proxy-addr`, which Fastify uses). The cluster's pod and service ranges are inside it, so the in-cluster cloudflared and Gateway pods are trusted without configuration and the app sees the real client address. It would need setting on a cluster whose pod CIDR falls outside those ranges |
+| `DATABASE_URL` | Assembled by the entrypoint from `POSTGRES_*` | The chart sets the parts rather than the URL so the password stays a `secretKeyRef` and is never embedded in a single string. The rejected alternative, a URL in the Secret, would put the host and database name inside the Secret too. An external database is `postgres.enabled=false` plus `postgres.host` |
+| `APP_DATA_PATH` | `/data` | The data PVC is mounted there |
+| `JWT_EXPIRES_IN`, `JWT_REFRESH_EXPIRES_IN`, `AUTH_REFRESH_ROTATION_GRACE_MS` | `15m`, `7d`, `30000` | Session lifetimes. Nothing about this deployment calls for different ones |
+| `FILE_WRITE_DEBOUNCE_MS`, `FILE_WRITE_MAX_CONCURRENT_WRITES` | `3000`, `2` | Metadata write scheduler. Untuned; nothing observed that calls for it |
+| `OIDC_STATE_TTL_SECS`, `OIDC_DISCOVERY_CACHE_TTL_SECS`, `OIDC_JWKS_CACHE_TTL_SECS`, `OIDC_CLOCK_TOLERANCE_SECS`, `OIDC_TOKEN_EXCHANGE_TIMEOUT_MS` | `300`, `3600`, `21600`, `30`, `10000` | OIDC protocol timing. The provider itself is configured in the UI, not in values, and these only matter once one exists |
+| `SWAGGER_ENABLED` | `false` | Serves the API docs at `/api/docs` on the same hostname as the app. Off upstream, left off |
+| `GITHUB_RELEASES_REPO`, `GITHUB_RELEASES_TOKEN` | `bookorbit/bookorbit`, unset | Where the in-app release notes are fetched from. A token only raises GitHub's unauthenticated API rate limit |
+| `FFMPEG_PATH`, `FFPROBE_PATH` | `ffmpeg`, `ffprobe` | Both are on `PATH` inside the image |
+
+Also read by upstream code but not by a running server: `BENCH_*`, `E2E_DATABASE_URL`, and `BOOKORBIT_TEST_SECRET` belong to upstream's benchmarks and test suite.
 
 ### Low-powered nodes
 
