@@ -152,7 +152,7 @@ On first access BookOrbit will prompt for your `SETUP_BOOTSTRAP_TOKEN` to create
 
 | Value | Default | Description |
 |---|---|---|
-| `image.tag` | `"2.10.0"` | BookOrbit image tag |
+| `image.tag` | `"3.2.0"` | BookOrbit image tag |
 | `replicaCount` | `1` | App replicas. Only `0` or `1` are meaningful; set `0` to hold the app down across a `helm upgrade` |
 | `config.appUrl` | `""` | Required: full URL BookOrbit is served from |
 | `config.clientUrl` | `""` | CORS origin when the frontend is served from a different domain; empty falls back to `appUrl` |
@@ -206,7 +206,7 @@ On first access BookOrbit will prompt for your `SETUP_BOOTSTRAP_TOKEN` to create
 
 ### Upstream variables not exposed
 
-Upstream documents its environment variables in `.env.example`, `server/.env.example`, and `docker-compose.yml`, and validates them in `server/src/config/env.validation.ts`. Every variable in that set that the chart does not surface as a value is listed here with the reason, checked against v2.10.0. When a release adds a variable it should end up either in `values.yaml` or in one of these tables, not in neither.
+Upstream documents its environment variables in `.env.example`, `server/.env.example`, and `docker-compose.yml`, and validates them in `server/src/config/env.validation.ts`. Every variable in that set that the chart does not surface as a value is listed here with the reason, checked against v3.2.0. When a release adds a variable it should end up either in `values.yaml` or in one of these tables, not in neither.
 
 **Compose plumbing, not application variables.** These exist to wire up Docker Compose and have a Kubernetes-native equivalent in the chart.
 
@@ -216,6 +216,8 @@ Upstream documents its environment variables in `.env.example`, `server/.env.exa
 | `APP_PORT` | Publishes a host port; the Service and HTTPRoute do this |
 | `BOOKS_HOST_PATH` | Bind mount; the `persistence.books` PVC |
 | `PGDATA` | Set on the bundled Postgres in `deployment-postgres.yaml` |
+| `KOKORO_IMAGE` | None. Image for upstream's opt-in Kokoro text-to-speech service (compose profile `tts`). The chart does not deploy a speech engine; one is connected in the UI under Settings |
+| `POSTGRES_PASSWORD_FILE`, `JWT_SECRET_FILE`, `SETUP_BOOTSTRAP_TOKEN_FILE`, `PODCAST_ENCRYPTION_KEY_FILE`, `DATABASE_URL_FILE`, `EMAIL_ENCRYPTION_KEY_FILE`, `MIGRATION_ENCRYPTION_KEY_FILE`, `BOOK_REQUEST_ENCRYPTION_KEY_FILE`, `GITHUB_RELEASES_TOKEN_FILE` | Each one tells upstream's entrypoint to read the matching variable from a mounted file, for Docker secrets. The chart already injects those variables from its Secret with `secretKeyRef` |
 
 **Baked into the image.** Set with `ENV` in upstream's Dockerfile. The image is built around these values, so the chart leaves them alone.
 
@@ -241,6 +243,10 @@ Upstream documents its environment variables in `.env.example`, `server/.env.exa
 | `SWAGGER_ENABLED` | `false` | Serves the API docs at `/api/docs` on the same hostname as the app. Off upstream, left off |
 | `GITHUB_RELEASES_REPO`, `GITHUB_RELEASES_TOKEN` | `bookorbit/bookorbit`, unset | Where the in-app release notes are fetched from. A token only raises GitHub's unauthenticated API rate limit |
 | `FFMPEG_PATH`, `FFPROBE_PATH` | `ffmpeg`, `ffprobe` | Both are on `PATH` inside the image |
+| `COVER_SLOTS_BACKFILL_MODE` | `background` | How the v3.2.0 split into separate ebook and audiobook covers fills existing books: in the background after startup, synchronously before it (`sync`), or not at all (`skip`). The other two exist for upstream's migration checks and tests |
+| `AUDIOLESS_EPUB_MAX_CONCURRENT_BUILDS`, `AUDIOLESS_EPUB_MAX_SOURCE_ENTRIES`, `AUDIOLESS_EPUB_MAX_METADATA_BYTES`, `AUDIOLESS_EPUB_MAX_OUTPUT_BYTES` | `2`, `50000`, `16777216` (16 MiB), `2147483648` (2 GiB) | Limits for rebuilding a read-along EPUB without its narration audio, which happens when KOReader downloads one. Untuned; nothing observed that calls for it |
+| `PODCAST_ENCRYPTION_KEY` | Falls back to `JWT_SECRET` | Podcasts are compiled off in v3.2.0 (`APP_FEATURES.podcasts` is `false` in upstream's `packages/types/src/app-features.ts`), so nothing uses the key and startup does not require it. Once upstream turns podcasts on, startup in production fails without the key, and upstream's `.env.example` says an existing install should first set the key to its current `JWT_SECRET` |
+| `PODCAST_MAX_FEED_BYTES`, `PODCAST_MAX_EPISODE_BYTES`, `PODCAST_MAX_CONCURRENT_DOWNLOADS`, `PODCAST_REQUEST_TIMEOUT_MS`, `PODCAST_MAX_DOWNLOAD_DURATION_MS` | `10485760` (10 MiB), `2147483648` (2 GiB), `2`, `30000`, `21600000` (6 h) | Podcast download limits. Inert while podcasts are compiled off |
 
 Also read by upstream code but not by a running server: `BENCH_*`, `E2E_DATABASE_URL`, and `BOOKORBIT_TEST_SECRET` belong to upstream's benchmarks and test suite.
 

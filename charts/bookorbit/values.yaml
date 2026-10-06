@@ -9,7 +9,7 @@ replicaCount: 1
 image:
   repository: ghcr.io/bookorbit/bookorbit
   pullPolicy: IfNotPresent
-  tag: "2.10.0"
+  tag: "3.2.0"
 
 imagePullSecrets: []
 
