@@ -131,4 +131,12 @@ surfaces only as a settings form that will not save, so catch it at render time.
 {{- if and $key (not (regexMatch "^[0-9a-fA-F]{64}$" $key)) -}}
 {{- fail "credentials.bookRequestEncryptionKey must be exactly 64 hex characters. Generate one with: openssl rand -hex 32" -}}
 {{- end -}}
+{{- $aiKey := .Values.credentials.aiEncryptionKey -}}
+{{- if and $aiKey (not (regexMatch "^[0-9a-fA-F]{64}$" $aiKey)) -}}
+{{- fail "credentials.aiEncryptionKey must be exactly 64 hex characters. Generate one with: openssl rand -hex 32" -}}
+{{- end -}}
+{{- $token := .Values.credentials.readAloudWorkerToken | trim -}}
+{{- if and .Values.readAloud.enabled $token (lt (len $token) 16) -}}
+{{- fail "credentials.readAloudWorkerToken must contain at least 16 characters. Generate one with: openssl rand -hex 32" -}}
+{{- end -}}
 {{- end }}

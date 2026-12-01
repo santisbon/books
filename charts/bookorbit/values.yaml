@@ -9,7 +9,7 @@ replicaCount: 1
 image:
   repository: ghcr.io/bookorbit/bookorbit
   pullPolicy: IfNotPresent
-  tag: "3.2.0"
+  tag: "3.11.0"
 
 imagePullSecrets: []
 
@@ -137,11 +137,21 @@ credentials:
   emailEncryptionKey: ""
   # Recommended if you store migration source credentials.
   migrationEncryptionKey: ""
+  # Required before an AI provider's API key or header value will save under
+  # Settings > AI, because BookOrbit refuses to store one in the clear when
+  # this is unset. Connections without a key, such as a local Ollama, save
+  # without it. Must be exactly 64 hex characters.
+  aiEncryptionKey: ""
+  # Shared token the app and the read-aloud worker authenticate each other
+  # with. Required when readAloud.enabled is true; at least 16 characters.
+  # Unlike the keys above it encrypts nothing, so rotating it is safe.
+  readAloudWorkerToken: ""
   # Name of a pre-existing Secret to use instead of creating one.
   # Must contain keys: postgres-password, jwt-secret, setup-bootstrap-token
   # May also contain: book-request-encryption-key, email-encryption-key,
-  # migration-encryption-key. Those three are read as optional, so a Secret
-  # created before they existed keeps working.
+  # migration-encryption-key, ai-encryption-key. Those four are read as
+  # optional, so a Secret created before they existed keeps working.
+  # Must also contain read-aloud-worker-token when readAloud.enabled is true.
   existingSecret: ""
 
 # Bundled PostgreSQL. Uses pgvector/pgvector to satisfy the vector extension
@@ -200,6 +210,35 @@ persistence:
     size: 5Gi
     existingClaim: ""
     subPath: ""
+
+# Read-aloud EPUB generation: BookOrbit combines an EPUB with its audiobook
+# into an EPUB 3 Media Overlays edition. The speech alignment runs in upstream's
+# separate worker image, added here as a second container in the BookOrbit pod,
+# because the books and data PVCs are ReadWriteOnce and the worker needs both.
+# The app reaches the worker at http://127.0.0.1:8787 inside the pod.
+#
+# The worker mounts the books volume read-only at /books and only the
+# read-aloud/ folder of the data volume, at /data/read-aloud. That folder holds
+# job folders, generated EPUBs before they are published, and the speech model
+# cache: about 190 MB per language, downloaded from Storyteller's model
+# registry the first time a language is used, so the worker needs outbound
+# HTTPS then. Size persistence.data for it; the 1Gi default does not leave
+# room.
+#
+# Requires credentials.readAloudWorkerToken (or read-aloud-worker-token in an
+# existingSecret).
+readAloud:
+  enabled: false
+  image:
+    repository: ghcr.io/bookorbit/bookorbit-read-aloud-worker
+    # Empty uses the app's image.tag. Upstream releases the worker with the
+    # same version number as the app, and the two speak a versioned protocol.
+    tag: ""
+    pullPolicy: IfNotPresent
+  # The worker runs ML inference on the CPU. No measurement of its memory use
+  # exists for this deployment yet; without a limit it counts against the
+  # node rather than against this container. See the README.
+  resources: {}
 
 cloudflare:
   enabled: false

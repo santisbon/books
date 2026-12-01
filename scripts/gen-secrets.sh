@@ -16,13 +16,17 @@ credentials:
   jwtSecret: "$(openssl rand -hex 32)"
   setupBootstrapToken: "$(openssl rand -hex 16)"
   # Feature keys. Generated up front so they are already in place if you later
-  # turn on book requests, email, or a backup-file migration. Each encrypts
-  # credentials at rest and is unused until that feature is configured.
-  # Do not rotate one that is already in use: anything stored under the old key
-  # becomes unreadable and has to be re-entered.
+  # turn on book requests, email, a backup-file migration, or an AI provider.
+  # Each encrypts credentials at rest and is unused until that feature is
+  # configured. Do not rotate one that is already in use: anything stored under
+  # the old key becomes unreadable and has to be re-entered.
   bookRequestEncryptionKey: "$(openssl rand -hex 32)"
   emailEncryptionKey: "$(openssl rand -hex 32)"
   migrationEncryptionKey: "$(openssl rand -hex 32)"
+  aiEncryptionKey: "$(openssl rand -hex 32)"
+  # Shared token for the read-aloud worker. Unused unless readAloud.enabled is
+  # true. It encrypts nothing, so rotating it is safe.
+  readAloudWorkerToken: "$(openssl rand -hex 32)"
 EOF
 
 echo "Generated $OUT."

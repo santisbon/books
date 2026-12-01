@@ -35,6 +35,26 @@ spec:
         {{- with .Values.podSecurityContext }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
+      {{- if .Values.readAloud.enabled }}
+      # Kubelet creates a missing subPath folder owned by root, which the
+      # worker (running as puid) cannot write. The app's entrypoint would chown
+      # it eventually, but only after both containers have started, so the
+      # worker would crash-loop until then. Create it with the right owner
+      # first, using the app image the node already pulls.
+      initContainers:
+        - name: read-aloud-dir
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            runAsUser: 0
+          command:
+            - sh
+            - -c
+            - mkdir -p /data/read-aloud && chown {{ .Values.process.puid }}:{{ .Values.process.pgid }} /data/read-aloud
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      {{- end }}
       containers:
         - name: {{ .Chart.Name }}
           {{- with .Values.securityContext }}
@@ -132,6 +152,23 @@ spec:
                   name: {{ include "bookorbit.secretName" . }}
                   key: migration-encryption-key
                   optional: true
+            - name: AI_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "bookorbit.secretName" . }}
+                  key: ai-encryption-key
+                  optional: true
+            {{- if .Values.readAloud.enabled }}
+            # Not optional: with the worker URL set, BookOrbit refuses to start
+            # without the token.
+            - name: READ_ALOUD_WORKER_URL
+              value: "http://127.0.0.1:8787"
+            - name: READ_ALOUD_WORKER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "bookorbit.secretName" . }}
+                  key: read-aloud-worker-token
+            {{- end }}
           livenessProbe:
             {{- toYaml .Values.livenessProbe | nindent 12 }}
           readinessProbe:
@@ -165,6 +202,53 @@ spec:
               mountPath: /etc/bookorbit/ca
               readOnly: true
             {{- end }}
+        {{- if .Values.readAloud.enabled }}
+        # Mirrors upstream's read-aloud-worker service in docker-compose.yml:
+        # same user, read-only root filesystem, no capabilities, books
+        # read-only, and only the read-aloud/ folder of the data volume.
+        # Upstream's compose healthcheck is not carried over as a probe: a
+        # failing readiness probe here would take the whole pod, app included,
+        # out of the Service, and Docker never restarted the worker on it
+        # either.
+        - name: read-aloud-worker
+          image: "{{ .Values.readAloud.image.repository }}:{{ .Values.readAloud.image.tag | default .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.readAloud.image.pullPolicy }}
+          securityContext:
+            runAsUser: {{ .Values.process.puid }}
+            runAsGroup: {{ .Values.process.pgid }}
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: READ_ALOUD_WORKER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "bookorbit.secretName" . }}
+                  key: read-aloud-worker-token
+            # The image listens on 0.0.0.0, which in Kubernetes is the pod IP
+            # and reachable from the whole cluster. Upstream keeps the worker
+            # private to the compose network; loopback is the pod's
+            # equivalent, since the app shares the pod's network namespace.
+            - name: READ_ALOUD_WORKER_HOST
+              value: "127.0.0.1"
+            - name: READ_ALOUD_LIBRARY_ROOTS
+              value: "/books"
+            - name: READ_ALOUD_WORK_ROOT
+              value: "/data/read-aloud/jobs"
+          {{- with .Values.readAloud.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: books
+              mountPath: /books
+              readOnly: true
+            - name: data
+              mountPath: /data/read-aloud
+              subPath: read-aloud
+        {{- end }}
       volumes:
         - name: books
           persistentVolumeClaim:

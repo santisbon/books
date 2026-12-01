@@ -152,7 +152,7 @@ On first access BookOrbit will prompt for your `SETUP_BOOTSTRAP_TOKEN` to create
 
 | Value | Default | Description |
 |---|---|---|
-| `image.tag` | `"3.2.0"` | BookOrbit image tag |
+| `image.tag` | `"3.11.0"` | BookOrbit image tag |
 | `replicaCount` | `1` | App replicas. Only `0` or `1` are meaningful; set `0` to hold the app down across a `helm upgrade` |
 | `config.appUrl` | `""` | Required: full URL BookOrbit is served from |
 | `config.clientUrl` | `""` | CORS origin when the frontend is served from a different domain; empty falls back to `appUrl` |
@@ -180,6 +180,8 @@ On first access BookOrbit will prompt for your `SETUP_BOOTSTRAP_TOKEN` to create
 | `credentials.bookRequestEncryptionKey` | `""` | 64 hex characters. Required before a download client or indexer will save, see [Optional features](#optional-features) |
 | `credentials.emailEncryptionKey` | `""` | Encrypts stored SMTP credentials |
 | `credentials.migrationEncryptionKey` | `""` | Encrypts stored migration source credentials |
+| `credentials.aiEncryptionKey` | `""` | 64 hex characters. Required before an AI provider's API key will save, see [Optional features](#optional-features) |
+| `credentials.readAloudWorkerToken` | `""` | At least 16 characters. Required when `readAloud.enabled` is `true` |
 | `credentials.existingSecret` | `""` | Use a pre-existing Secret instead |
 | `postgres.enabled` | `true` | Deploy bundled PostgreSQL |
 | `postgres.image.tag` | `pg18` | pgvector image tag. Changing the major version requires a dump and restore, see [Upgrading](#postgresql-major-version-upgrade) |
@@ -198,6 +200,9 @@ On first access BookOrbit will prompt for your `SETUP_BOOTSTRAP_TOKEN` to create
 | `persistence.migrationImport.mountPath` | `/imports` | Where the migration backups are mounted, and the value of `MIGRATION_IMPORT_ROOT` |
 | `postgres.persistence.storageClass` | `ceph-rbd` | StorageClass for the PostgreSQL PVC |
 | `postgres.persistence.size` | `5Gi` | PostgreSQL PVC size |
+| `readAloud.enabled` | `false` | Add upstream's read-aloud worker as a second container in the BookOrbit pod, see [Optional features](#optional-features) |
+| `readAloud.image.tag` | `""` | Worker image tag; empty uses `image.tag` |
+| `readAloud.resources` | `{}` | Worker container requests and limits |
 | `cloudflare.enabled` | `false` | Deploy the cloudflared Deployment for internet access |
 | `cloudflare.tunnelId` | `""` | Required when enabled: tunnel ID from `cloudflared tunnel create` |
 | `cloudflare.hostname` | `""` | Required when enabled: public hostname, e.g. `books.yourdomain.com` |
@@ -206,7 +211,7 @@ On first access BookOrbit will prompt for your `SETUP_BOOTSTRAP_TOKEN` to create
 
 ### Upstream variables not exposed
 
-Upstream documents its environment variables in `.env.example`, `server/.env.example`, and `docker-compose.yml`, and validates them in `server/src/config/env.validation.ts`. Every variable in that set that the chart does not surface as a value is listed here with the reason, checked against v3.2.0. When a release adds a variable it should end up either in `values.yaml` or in one of these tables, not in neither.
+Upstream documents its environment variables in `.env.example`, `server/.env.example`, and `docker-compose.yml`, and validates them in `server/src/config/env.validation.ts`. Every variable in that set that the chart does not surface as a value is listed here with the reason, checked against v3.11.0. When a release adds a variable it should end up either in `values.yaml` or in one of these tables, not in neither.
 
 **Compose plumbing, not application variables.** These exist to wire up Docker Compose and have a Kubernetes-native equivalent in the chart.
 
@@ -217,7 +222,10 @@ Upstream documents its environment variables in `.env.example`, `server/.env.exa
 | `BOOKS_HOST_PATH` | Bind mount; the `persistence.books` PVC |
 | `PGDATA` | Set on the bundled Postgres in `deployment-postgres.yaml` |
 | `KOKORO_IMAGE` | None. Image for upstream's opt-in Kokoro text-to-speech service (compose profile `tts`). The chart does not deploy a speech engine; one is connected in the UI under Settings |
-| `POSTGRES_PASSWORD_FILE`, `JWT_SECRET_FILE`, `SETUP_BOOTSTRAP_TOKEN_FILE`, `PODCAST_ENCRYPTION_KEY_FILE`, `DATABASE_URL_FILE`, `EMAIL_ENCRYPTION_KEY_FILE`, `MIGRATION_ENCRYPTION_KEY_FILE`, `BOOK_REQUEST_ENCRYPTION_KEY_FILE`, `GITHUB_RELEASES_TOKEN_FILE` | Each one tells upstream's entrypoint to read the matching variable from a mounted file, for Docker secrets. The chart already injects those variables from its Secret with `secretKeyRef` |
+| `COMPOSE_PROFILES` | Turns on upstream's opt-in compose services. `readAloud.enabled` adds the `read-aloud` profile's worker; the `tts` profile's Kokoro has no equivalent |
+| `READ_ALOUD_WORKER_IMAGE` | `readAloud.image.repository` and `readAloud.image.tag` |
+| `READ_ALOUD_WORKER_URL`, `READ_ALOUD_WORKER_HOST`, `READ_ALOUD_LIBRARY_ROOTS`, `READ_ALOUD_WORK_ROOT` | Set by the chart when `readAloud.enabled` is `true`, to `http://127.0.0.1:8787`, `127.0.0.1`, `/books`, and `/data/read-aloud/jobs`. They follow from how the chart lays out the pod: the app and the worker share the pod's network namespace, and the worker mounts only the books PVC and the data PVC's `read-aloud/` folder |
+| `POSTGRES_PASSWORD_FILE`, `JWT_SECRET_FILE`, `SETUP_BOOTSTRAP_TOKEN_FILE`, `DATABASE_URL_FILE`, `EMAIL_ENCRYPTION_KEY_FILE`, `MIGRATION_ENCRYPTION_KEY_FILE`, `BOOK_REQUEST_ENCRYPTION_KEY_FILE`, `AI_ENCRYPTION_KEY_FILE`, `READ_ALOUD_WORKER_TOKEN_FILE`, `GITHUB_RELEASES_TOKEN_FILE` | Each one tells upstream's entrypoint to read the matching variable from a mounted file, for Docker secrets. The chart already injects those variables from its Secret with `secretKeyRef` |
 
 **Baked into the image.** Set with `ENV` in upstream's Dockerfile. The image is built around these values, so the chart leaves them alone.
 
@@ -245,8 +253,12 @@ Upstream documents its environment variables in `.env.example`, `server/.env.exa
 | `FFMPEG_PATH`, `FFPROBE_PATH` | `ffmpeg`, `ffprobe` | Both are on `PATH` inside the image |
 | `COVER_SLOTS_BACKFILL_MODE` | `background` | How the v3.2.0 split into separate ebook and audiobook covers fills existing books: in the background after startup, synchronously before it (`sync`), or not at all (`skip`). The other two exist for upstream's migration checks and tests |
 | `AUDIOLESS_EPUB_MAX_CONCURRENT_BUILDS`, `AUDIOLESS_EPUB_MAX_SOURCE_ENTRIES`, `AUDIOLESS_EPUB_MAX_METADATA_BYTES`, `AUDIOLESS_EPUB_MAX_OUTPUT_BYTES` | `2`, `50000`, `16777216` (16 MiB), `2147483648` (2 GiB) | Limits for rebuilding a read-along EPUB without its narration audio, which happens when KOReader downloads one. Untuned; nothing observed that calls for it |
-| `PODCAST_ENCRYPTION_KEY` | Falls back to `JWT_SECRET` | Podcasts are compiled off in v3.2.0 (`APP_FEATURES.podcasts` is `false` in upstream's `packages/types/src/app-features.ts`), so nothing uses the key and startup does not require it. Once upstream turns podcasts on, startup in production fails without the key, and upstream's `.env.example` says an existing install should first set the key to its current `JWT_SECRET` |
-| `PODCAST_MAX_FEED_BYTES`, `PODCAST_MAX_EPISODE_BYTES`, `PODCAST_MAX_CONCURRENT_DOWNLOADS`, `PODCAST_REQUEST_TIMEOUT_MS`, `PODCAST_MAX_DOWNLOAD_DURATION_MS` | `10485760` (10 MiB), `2147483648` (2 GiB), `2`, `30000`, `21600000` (6 h) | Podcast download limits. Inert while podcasts are compiled off |
+| `BULK_RUNS_MAX_CONCURRENT` | `3` | How many bulk actions and book moves run at once across the server; each account runs one at a time. A household-sized server never queues enough for it to matter |
+| `DJVU_MAX_CONCURRENT`, `DJVU_TIMEOUT_MS`, `DJVU_MAX_SOURCE_BYTES`, `DJVU_CACHE_BYTES` | `2`, `30000`, `268435456` (256 MiB), `67108864` (64 MiB) | Limits for the DjVu reader's `ddjvu` and `djvused` processes. Untuned; nothing observed that calls for it |
+| `AUDIO_SCAN_READER` | `builtin` | How library scans read an audio file's length and chapters. `ffprobe` runs ffprobe on every file, which upstream's `server/.env.example` calls several times slower, and ffprobe already reads any file the built-in reader cannot |
+| `METADATA_PROVIDER_DIRECTORY_URL` | `https://raw.githubusercontent.com/bookorbit/bookorbit-metadata-providers/main/directory.json` | The list of ready-made metadata providers under Settings > Metadata > Providers > External. BookOrbit fetches it at most once a day, and only when an admin opens that tab. `off` stops the fetch and shows the list that shipped with the release |
+| `READ_ALOUD_MAX_OUTPUT_BYTES`, `READ_ALOUD_WORKER_REQUEST_TIMEOUT_MS` | `21474836480` (20 GiB), `30000` | Largest read-aloud EPUB the app accepts from the worker, and how long the app waits for the worker to answer a request (not for a job to finish) |
+| `READ_ALOUD_CTC_DEVICE`, `READ_ALOUD_CTC_DTYPE`, `READ_ALOUD_CTC_BATCH_SIZE` | `auto`, `auto`, unset | Read by the worker, not the app. The worker image runs on the CPU only; per upstream's `.env.example`, `cuda` is only for a worker run natively on Linux with CUDA 12 and cuDNN 9 |
 
 Also read by upstream code but not by a running server: `BENCH_*`, `E2E_DATABASE_URL`, and `BOOKORBIT_TEST_SECRET` belong to upstream's benchmarks and test suite.
 
@@ -320,6 +332,32 @@ That mounts a volume at `/imports` and sets `MIGRATION_IMPORT_ROOT` to the same 
 #### Email
 
 Set `credentials.emailEncryptionKey` before saving SMTP provider credentials, so they are encrypted at rest. Same generation command, and the same warning about rotating a key already in use.
+
+#### AI providers
+
+Set `credentials.aiEncryptionKey`, 64 hex characters from `openssl rand -hex 32`, before saving an AI provider's API key or header value under Settings > AI. Without the key BookOrbit refuses to store the provider's API key in the clear, so the form will not save; a connection that needs no key, such as a local Ollama or LM Studio, saves without it. The chart fails the render if the value is set but malformed. The same warning about rotating a key already in use applies.
+
+#### Read-aloud EPUBs
+
+BookOrbit can combine an EPUB with its audiobook into an EPUB 3 Media Overlays edition, which highlights the text as the narration plays. The speech alignment does not run in the app's own process: upstream ships it as a separate worker image, `ghcr.io/bookorbit/bookorbit-read-aloud-worker`, released with the same version number as the app. Upstream's [`docs/READ_ALOUD.md`](https://github.com/bookorbit/bookorbit/blob/main/docs/READ_ALOUD.md) describes the worker.
+
+```yaml
+readAloud:
+  enabled: true
+credentials:
+  readAloudWorkerToken: "..."  # openssl rand -hex 32; already in a my-secrets.yaml from scripts/gen-secrets.sh
+persistence:
+  data:
+    size: 5Gi
+```
+
+The chart runs the worker as a second container (a [sidecar](#glossary)) in the BookOrbit pod rather than as its own Deployment, because the worker reads the books PVC and writes to the data PVC, and both are `ReadWriteOnce`: a separate pod on another node could not attach them. The worker mounts the books PVC read-only at `/books` and only the data PVC's `read-aloud/` folder, at `/data/read-aloud`, the same split upstream's compose file makes. An [initContainer](#glossary) creates that folder owned by `process.puid` before either container starts. The app reaches the worker at `http://127.0.0.1:8787`, and the worker listens only on the pod's loopback address, so nothing outside the pod can reach it.
+
+Plan for these before enabling it:
+
+- **Disk.** `/data/read-aloud` holds the job folders, finished EPUBs before they are published, and the speech model cache. The first job in each language downloads its model, about 190 MB for English, from Storyteller's model registry, so the worker also needs outbound HTTPS that first time. The data PVC's `1Gi` default does not leave room; grow `persistence.data.size` first. The backup script archives all of `/data`, so the models end up in every backup.
+- **Memory and CPU.** The worker runs speech-model inference on the CPU. No measurement of its memory use exists for this deployment, and `readAloud.resources` is empty by default, so the worker's memory counts against the node rather than against a limit of its own. On a node that also runs Ceph daemons, read [Low-powered nodes](#low-powered-nodes) and set a limit from observed usage.
+- **No health probe.** Upstream's compose healthcheck is not carried over. A failing readiness probe on the worker would take the whole pod, app included, out of the Service.
 
 ### HPA
 
@@ -512,6 +550,7 @@ The chart provisions three PersistentVolumeClaims:
 - `covers/<bookId>/` — cover images extracted from books (`cover_extracted.*`) or manually uploaded by the user (`cover_custom.*`), plus a `thumbnail.jpg`
 - `authors/<authorId>/` — author photos fetched from the internet, plus a `thumbnail.jpg`
 - `book-dock/` — drop folder for books to be auto-imported (override with `BOOK_DOCK_PATH`)
+- `read-aloud/` — read-aloud worker job folders and speech model cache, only when `readAloud.enabled` is `true`
 
 **`/var/lib/postgresql/data`** holds the entire PostgreSQL cluster: books, libraries, reading history, series, users, auth tokens, email config, and all other structured data.
 
@@ -839,17 +878,21 @@ kubectl delete pod -n bookorbit -l app.kubernetes.io/name=bookorbit
 
 ### Feature encryption keys
 
-`credentials.bookRequestEncryptionKey`, `credentials.emailEncryptionKey`, and `credentials.migrationEncryptionKey` do not behave like the credentials above. They encrypt stored credentials at rest, so rotating one does not re-encrypt anything: everything saved under the old key becomes unreadable. BookOrbit reports the affected source, client, or SMTP profile as unusable rather than dropping it, so recovery means re-entering each credential by hand. Treat these as set-once values.
+`credentials.bookRequestEncryptionKey`, `credentials.emailEncryptionKey`, `credentials.migrationEncryptionKey`, and `credentials.aiEncryptionKey` do not behave like the credentials above. They encrypt stored credentials at rest, so rotating one does not re-encrypt anything: everything saved under the old key becomes unreadable. BookOrbit reports the affected source, client, SMTP profile, or AI provider as unusable rather than dropping it, so recovery means re-entering each credential by hand. Treat these as set-once values.
 
-`scripts/gen-secrets.sh` generates all three for a new install. It refuses to overwrite an existing `my-secrets.yaml`, so an install that predates them has the keys unset, which is harmless until you use the feature that needs one. To add them to an existing file without disturbing what is already there:
+`scripts/gen-secrets.sh` generates all four for a new install, plus `credentials.readAloudWorkerToken`, which encrypts nothing and is safe to rotate. It refuses to overwrite an existing `my-secrets.yaml`, so an install that predates them has the keys unset, which is harmless until you use the feature that needs one. To add them to an existing file without disturbing what is already there:
 
 ```bash
 cat >> my-secrets.yaml <<EOF
   bookRequestEncryptionKey: "$(openssl rand -hex 32)"
   emailEncryptionKey: "$(openssl rand -hex 32)"
   migrationEncryptionKey: "$(openssl rand -hex 32)"
+  aiEncryptionKey: "$(openssl rand -hex 32)"
+  readAloudWorkerToken: "$(openssl rand -hex 32)"
 EOF
 ```
+
+Leave out any line whose key `my-secrets.yaml` already has: a YAML file with the same key twice keeps only the last one, which would replace a key already in use.
 
 Then re-run the `helm upgrade` with `-f my-secrets.yaml`. Adding a key that was never set is safe; nothing has been encrypted under it yet.
 
@@ -866,6 +909,7 @@ Then re-run the `helm upgrade` with `-f my-secrets.yaml`. Adding a key that was 
 - **GID** — Group ID, the numeric Linux group identifier a process runs as.
 - **HPA** — Horizontal Pod Autoscaler, a Kubernetes controller that scales replica count based on load. Not recommended for this chart.
 - **HTTPRoute** — A Gateway API resource that defines HTTP routing rules from a Gateway to a Service.
+- **initContainer** — A container in a pod that runs to completion before the pod's regular containers start. The chart uses one to create the read-aloud worker's folder on the data PVC.
 - **Ingress** — The general term (and older Kubernetes API) for routing external traffic into a cluster; here, the MicroK8s `ingress` addon provisions the Gateway.
 - **`jq`** — A command-line JSON processor, used here to parse `cloudflared` and GitHub API output.
 - **JWT** — JSON Web Token, used here to sign BookOrbit's authentication tokens (`credentials.jwtSecret`).
@@ -885,6 +929,7 @@ Then re-run the `helm upgrade` with `-f my-secrets.yaml`. Adding a key that was 
 - **RGW** — RADOS Gateway, Ceph's S3-compatible object storage interface, used as the backup destination.
 - **RSS** — Resident Set Size, the portion of a process's memory actually held in physical RAM. It is what the container's memory limit is enforced against and what the OOM killer counts, and it is larger than the V8 heap capped by `config.nodeMaxOldSpaceSize`, since it also covers the Node binary, native buffers, and any child processes in the same cgroup.
 - **S3** — Amazon's Simple Storage Service API, and by extension any S3-compatible object store (like Ceph RGW).
+- **Sidecar** — A second container in the same pod as the main one, sharing its network namespace and volumes. The read-aloud worker runs this way.
 - **StorageClass** — A Kubernetes resource that defines how PersistentVolumes are dynamically provisioned (e.g. `ceph-rbd`).
 - **TLS / HTTPS** — Transport Layer Security, the encryption protocol behind HTTPS. Cloudflare provides this automatically for the tunnel path.
 - **UID** — User ID, the numeric Linux user identifier a process runs as (`process.puid`).
